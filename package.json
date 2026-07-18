@@ -1,17 +1,32 @@
 {
   "name": "mp-typesetting",
-  "type": "module",
   "version": "0.0.1",
-  "engines": {
-    "node": ">=22.12.0"
-  },
+  "type": "module",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "astro": "astro"
+    "astro": "astro",
+    "prepare": "vp config",
+    "deploy": "rsync -avz --progress ./dist/ mioyi-server:/var/www/mp-typesetting/"
   },
   "dependencies": {
-    "astro": "^7.1.1"
+    "@milkdown/kit": "7.21.3",
+    "astro": "^7.1.1",
+    "marked": "18.0.6"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "11.14.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
