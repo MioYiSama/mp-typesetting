@@ -4,7 +4,7 @@
 
 ## 功能
 
-- Milkdown 所见即所得 Markdown 编辑器，启用 CommonMark、GFM、历史记录、拖拽光标、缩进和尾段插件，默认载入 `examples/minimal.md`
+- 基于 `@milkdown/crepe` 的开箱即用所见即所得 Markdown 编辑器，默认载入 `examples/minimal.md`
 - Ctrl/Cmd+V 粘贴 Markdown 时自动解析标题、段落、加粗和斜体
 - 支持标题、链接、列表、任务列表、引用、代码、表格、分隔线、删除线和安全的原始 HTML
 - 支持 `$...$`、`\(...\)` 行内公式，以及 `$$...$$`、`\[...\]` 独立公式
@@ -15,26 +15,11 @@
 - 复制 `text/html` 和 `text/plain` 到剪贴板，可直接粘贴到公众号编辑器
 - 所有用户内容经过转义；链接和图片仅接受安全协议，原始 HTML 仅保留安全标签和属性，不生成脚本
 
-## Milkdown 插件
+## 编辑器与 Markdown 解析
 
-编辑器启用以下插件：
+编辑器直接使用 `@milkdown/crepe` 的默认功能和主题，包含常用的 Markdown、GFM、表格、任务列表、代码块、公式、链接、图片上传、历史记录和工具栏能力；应用只接入内容变化监听、模板预览和 Base64 图片上传。
 
-| 插件       | 包名                          | 用途                         |
-| :--------- | :---------------------------- | :--------------------------- |
-| CommonMark | `@milkdown/preset-commonmark` | 标准 Markdown 语法支持       |
-| GFM        | `@milkdown/preset-gfm`        | 表格、任务列表、删除线等扩展 |
-| Block      | `@milkdown/plugin-block`      | 块级拖拽操作手柄             |
-| Clipboard  | `@milkdown/plugin-clipboard`  | 增强剪贴板行为               |
-| Cursor     | `@milkdown/plugin-cursor`     | 光标和拖放位置控制           |
-| Diff       | `@milkdown/plugin-diff`       | 内容差异审阅和高亮           |
-| History    | `@milkdown/plugin-history`    | 撤销与重做                   |
-| Indent     | `@milkdown/plugin-indent`     | Tab 缩进控制                 |
-| Listener   | `@milkdown/plugin-listener`   | 编辑器内容变更监听           |
-| Slash      | `@milkdown/plugin-slash`      | `/` 命令菜单                 |
-| Streaming  | `@milkdown/plugin-streaming`  | 流式 Markdown 输入           |
-| Tooltip    | `@milkdown/plugin-tooltip`    | 选区格式浮动工具栏           |
-| Trailing   | `@milkdown/plugin-trailing`   | 文末自动保持空段落           |
-| Upload     | `@milkdown/plugin-upload`     | 文件拖拽和粘贴上传           |
+公众号预览统一通过 `unified`、`remark-parse`、`remark-gfm` 和 `remark-math` 解析 Markdown，再按模板生成带内联样式的 HTML。渲染器保留安全链接、图片和原始 HTML 过滤，并将公式转换为内联 MathJax SVG。
 
 ## 快速开始
 

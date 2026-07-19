@@ -85,6 +85,12 @@ describe("renderWechatHtml", () => {
     expect(result.html).toContain('data-mml-node="mfrac"');
     expect(result.html).toContain("<section ");
     expect(result.html).toContain("<span ");
+    expect(result.html).toContain("font-size: 1em");
+    expect(result.html).toContain("height: 1em");
+    expect(result.html).toContain("text-indent: 0");
+    expect(result.html).toContain("vertical-align: -0.05em");
+    expect(result.html).toContain("display:block;height:auto;margin:0 auto;");
+    expect(result.html).toContain("margin: 0 0.15em");
     expect(result.html).not.toContain("<math");
     expect(result.html).not.toContain("<mjx-");
     expect(result.html).not.toContain("$$");

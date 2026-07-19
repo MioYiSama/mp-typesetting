@@ -1,5 +1,3 @@
-import type { UploadOptions } from "@milkdown/kit/plugin/upload";
-
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
@@ -31,7 +29,7 @@ export function getImageValidationError(
   return null;
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
+export function readFileAsDataUrl(file: File): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const reader = new FileReader();
   const errorMessage = `图片读取失败：${file.name || "未命名文件"}`;
@@ -51,29 +49,22 @@ function readFileAsDataUrl(file: File): Promise<string> {
   return promise;
 }
 
-export function createBase64Uploader(
+export function createBase64ImageUploader(
   onState: (state: ImageUploadState) => void,
-): UploadOptions["uploader"] {
-  return async (files, schema) => {
-    const fileList = Array.from(files);
-    onState({ kind: "start", count: fileList.length });
+): (file: File) => Promise<string> {
+  return async (file) => {
+    onState({ kind: "start", count: 1 });
 
-    const validationError = getImageValidationError(fileList);
+    const validationError = getImageValidationError([file]);
     if (validationError) {
       onState({ kind: "error", message: validationError });
       throw new Error(validationError);
     }
 
     try {
-      const dataUrls = await Promise.all(fileList.map((file) => readFileAsDataUrl(file)));
-      const imageNodes = dataUrls.map((dataUrl, index) =>
-        schema.nodes.image.create({
-          src: dataUrl,
-          alt: fileList[index]?.name || "粘贴图片",
-        }),
-      );
-      onState({ kind: "success", count: imageNodes.length });
-      return imageNodes;
+      const dataUrl = await readFileAsDataUrl(file);
+      onState({ kind: "success", count: 1 });
+      return dataUrl;
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
       onState({ kind: "error", message: failure.message });

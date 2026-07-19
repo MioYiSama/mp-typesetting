@@ -1,4 +1,36 @@
-import { Marked, type MarkedExtension, type Token, type Tokens } from "marked";
+import type {
+  BlockContent,
+  Blockquote,
+  Code,
+  Content,
+  Definition,
+  Delete,
+  Emphasis,
+  Heading,
+  Html,
+  Image,
+  ImageReference,
+  InlineCode,
+  Link,
+  LinkReference,
+  List,
+  ListItem,
+  Paragraph,
+  PhrasingContent,
+  Root,
+  RootContent,
+  Strong,
+  Table,
+  TableCell,
+  TableRow,
+  Text,
+} from "mdast";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import type { Math as MdastMath, InlineMath } from "mdast-util-math";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 import { renderMathSvg, styleMathSvg } from "./math-svg";
 import type { ArticleTemplate, InlineStyle, StyleSlot } from "../templates/types";
 
@@ -85,12 +117,17 @@ type RenderedContent = {
   text: string;
 };
 
-type MathToken = Tokens.Generic & {
-  type: "math_block" | "math_inline";
-  text: string;
+type AlignType = "left" | "right" | "center" | null | undefined;
+
+type MathNode = {
+  value: string;
   displayMode: boolean;
-  source?: string;
+  source: string;
 };
+
+type DefinitionMap = Map<string, { url: string; title: string | null | undefined }>;
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -153,128 +190,11 @@ function findClosingDelimiter(source: string, start: number, delimiter: string):
   return -1;
 }
 
-function mathToken(
-  type: MathToken["type"],
-  raw: string,
-  text: string,
-  displayMode: boolean,
-  source?: string,
-): MathToken {
-  return { type, raw, text, displayMode, source };
-}
-
-function tokenizeDisplayMath(
-  source: string,
-  openingDelimiter: string,
-  closingDelimiter: string,
-): MathToken | undefined {
-  const firstLineEnd = source.indexOf("\n");
-  const firstLine = firstLineEnd >= 0 ? source.slice(0, firstLineEnd) : source;
-  const leadingWhitespace = firstLine.length - firstLine.trimStart().length;
-  if (leadingWhitespace > 3) {
-    return undefined;
-  }
-
-  const line = firstLine.slice(leadingWhitespace);
-  if (!line.startsWith(openingDelimiter)) {
-    return undefined;
-  }
-
-  const remainder = line.slice(openingDelimiter.length);
-  const sameLineClosingIndex = remainder.lastIndexOf(closingDelimiter);
-  if (
-    sameLineClosingIndex >= 0 &&
-    remainder.slice(sameLineClosingIndex + closingDelimiter.length).trim() === ""
-  ) {
-    const text = remainder.slice(0, sameLineClosingIndex).trim();
-    const rawEnd = firstLineEnd >= 0 ? firstLineEnd + 1 : firstLine.length;
-    return mathToken("math_block", source.slice(0, rawEnd), text, true);
-  }
-
-  if (remainder.trim() !== "" || firstLineEnd < 0) {
-    return undefined;
-  }
-
-  const contentStart = firstLineEnd + 1;
-  let lineStart = contentStart;
-  while (lineStart <= source.length) {
-    const lineEnd = source.indexOf("\n", lineStart);
-    const currentLine = source.slice(lineStart, lineEnd >= 0 ? lineEnd : source.length);
-    if (currentLine.trim() === closingDelimiter) {
-      const rawEnd = lineEnd >= 0 ? lineEnd + 1 : source.length;
-      const text = source
-        .slice(contentStart, lineStart)
-        .replace(/\r?\n$/, "")
-        .trim();
-      return mathToken("math_block", source.slice(0, rawEnd), text, true);
-    }
-    if (lineEnd < 0) {
-      break;
-    }
-    lineStart = lineEnd + 1;
-  }
-
-  return undefined;
-}
-
-function tokenizeInlineMath(
-  source: string,
-  openingDelimiter: string,
-  closingDelimiter: string,
-): MathToken | undefined {
-  if (!source.startsWith(openingDelimiter)) {
-    return undefined;
-  }
-  if (openingDelimiter === "$" && source.startsWith("$$")) {
-    return undefined;
-  }
-
-  const closingIndex = findClosingDelimiter(source, openingDelimiter.length, closingDelimiter);
-  if (closingIndex < 0) {
-    return undefined;
-  }
-  if (closingDelimiter === "$" && source[closingIndex + 1] === "$") {
-    return undefined;
-  }
-
-  const text = source.slice(openingDelimiter.length, closingIndex);
-  if (!text.trim() || /[\r\n]/.test(text)) {
-    return undefined;
-  }
-
-  return mathToken(
-    "math_inline",
-    source.slice(0, closingIndex + closingDelimiter.length),
-    text.trim(),
-    false,
-  );
-}
-
-const INLINE_DOLLAR_MATH_MARKER = "\uE000";
-const INLINE_PAREN_MATH_MARKER = "\uE002";
-const MATH_PAYLOAD_END_MARKER = "\uE001";
-
-function encodeMathPayload(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let encoded = "";
-  for (const byte of bytes) {
-    encoded += byte.toString(16).padStart(2, "0");
-  }
-  return encoded;
-}
-
-function decodeMathPayload(value: string): string | undefined {
-  if (value.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(value)) {
-    return undefined;
-  }
-  const bytes = new Uint8Array(value.length / 2);
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-function protectInlineMath(markdown: string): string {
+/**
+ * remark-math only understands `$` / `$$`. Convert common TeX delimiters
+ * `\(...\)` and `\[...\]` into dollar forms while leaving code alone.
+ */
+function normalizeTexDelimiters(markdown: string): string {
   let output = "";
   let index = 0;
   while (index < markdown.length) {
@@ -327,15 +247,19 @@ function protectInlineMath(markdown: string): string {
         continue;
       }
     }
-    if (markdown.startsWith("\\[", index)) {
-      const closingIndex = findClosingDelimiter(markdown, index + 2, "\\]");
+
+    if (markdown[index] === "$" && markdown[index + 1] !== "$" && !isEscaped(markdown, index)) {
+      const closingIndex = findClosingDelimiter(markdown, index + 1, "$");
       if (closingIndex >= 0) {
-        const end = closingIndex + 2;
-        output += markdown.slice(index, end);
-        index = end;
-        continue;
+        const text = markdown.slice(index + 1, closingIndex);
+        if (text.trim() && !/[\r\n]/.test(text)) {
+          output += markdown.slice(index, closingIndex + 1);
+          index = closingIndex + 1;
+          continue;
+        }
       }
     }
+
     if (markdown[index] === "<") {
       const tagEnd = markdown.indexOf(">", index + 1);
       if (tagEnd >= 0) {
@@ -346,23 +270,24 @@ function protectInlineMath(markdown: string): string {
       }
     }
 
-    if (markdown[index] === "$" && markdown[index + 1] !== "$" && !isEscaped(markdown, index)) {
-      const closingIndex = findClosingDelimiter(markdown, index + 1, "$");
+    if (markdown.startsWith("\\[", index) && !isEscaped(markdown, index)) {
+      const closingIndex = findClosingDelimiter(markdown, index + 2, "\\]");
       if (closingIndex >= 0) {
-        const text = markdown.slice(index + 1, closingIndex);
-        if (text.trim() && !/[\r\n]/.test(text)) {
-          output += INLINE_DOLLAR_MATH_MARKER + encodeMathPayload(text) + MATH_PAYLOAD_END_MARKER;
-          index = closingIndex + 1;
+        const text = markdown.slice(index + 2, closingIndex);
+        if (text.trim()) {
+          output += `$$\n${text.trim()}\n$$`;
+          index = closingIndex + 2;
           continue;
         }
       }
     }
+
     if (markdown.startsWith("\\(", index) && !isEscaped(markdown, index)) {
       const closingIndex = findClosingDelimiter(markdown, index + 2, "\\)");
       if (closingIndex >= 0) {
         const text = markdown.slice(index + 2, closingIndex);
         if (text.trim() && !/[\r\n]/.test(text)) {
-          output += INLINE_PAREN_MATH_MARKER + encodeMathPayload(text) + MATH_PAYLOAD_END_MARKER;
+          output += `$${text.trim()}$`;
           index = closingIndex + 2;
           continue;
         }
@@ -374,67 +299,6 @@ function protectInlineMath(markdown: string): string {
   }
   return output;
 }
-
-function tokenizeProtectedInlineMath(source: string): MathToken | undefined {
-  const marker = source[0];
-  if (marker !== INLINE_DOLLAR_MATH_MARKER && marker !== INLINE_PAREN_MATH_MARKER) {
-    return undefined;
-  }
-  const end = source.indexOf(MATH_PAYLOAD_END_MARKER, 1);
-  if (end < 0) {
-    return undefined;
-  }
-  const text = decodeMathPayload(source.slice(1, end));
-  if (text === undefined || !text.trim()) {
-    return undefined;
-  }
-  const opening = marker === INLINE_DOLLAR_MATH_MARKER ? "$" : "\\(";
-  const closing = marker === INLINE_DOLLAR_MATH_MARKER ? "$" : "\\)";
-  return mathToken(
-    "math_inline",
-    source.slice(0, end + 1),
-    text.trim(),
-    false,
-    `${opening}${text}${closing}`,
-  );
-}
-
-const mathExtension: MarkedExtension = {
-  gfm: true,
-  hooks: { preprocess: protectInlineMath },
-  tokenizer: {
-    inlineText(source) {
-      const defaultMatch = this.rules.inline.text.exec(source);
-      const markerIndex = source.search(/[\uE000\uE002]/);
-      if (defaultMatch && markerIndex > 0 && markerIndex < defaultMatch[0].length) {
-        const text = source.slice(0, markerIndex);
-        return { type: "text", raw: text, text };
-      }
-      return false;
-    },
-  },
-  extensions: [
-    {
-      name: "math_block",
-      level: "block",
-      tokenizer(source) {
-        return tokenizeDisplayMath(source, "$$", "$$") ?? tokenizeDisplayMath(source, "\\[", "\\]");
-      },
-    },
-    {
-      name: "math_inline",
-      level: "inline",
-      tokenizer(source) {
-        return (
-          tokenizeProtectedInlineMath(source) ??
-          tokenizeInlineMath(source, "$", "$") ??
-          tokenizeInlineMath(source, "\\(", "\\)")
-        );
-      },
-    },
-  ],
-};
-const markedWithMath = new Marked(mathExtension);
 
 function isAllowedImageSource(value: string, allowRelative = true): boolean {
   const source = value.trim();
@@ -499,15 +363,20 @@ function headingSlot(depth: number): StyleSlot {
   return "minorHeading";
 }
 
-function renderInlineTokens(tokens: readonly Token[], template: ArticleTemplate): RenderedContent {
-  let html = "";
-  let text = "";
-  for (const token of tokens) {
-    const rendered = renderInlineToken(token, template);
-    html += rendered.html;
-    text += rendered.text;
+function collectDefinitions(nodes: readonly Content[], map: DefinitionMap): void {
+  for (const node of nodes) {
+    if (node.type === "definition") {
+      const definition = node as Definition;
+      map.set(definition.identifier.toLowerCase(), {
+        url: definition.url,
+        title: definition.title,
+      });
+      continue;
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      collectDefinitions(node.children as Content[], map);
+    }
   }
-  return { html, text };
 }
 
 function renderImage(
@@ -532,15 +401,14 @@ function renderImage(
   };
 }
 
-function renderMath(token: MathToken, template: ArticleTemplate): RenderedContent {
+function renderMath(node: MathNode, template: ArticleTemplate): RenderedContent {
   const svg = renderMathSvg(
-    token.text,
-    token.displayMode,
+    node.value,
+    node.displayMode,
     template.styles.formula.color ?? "#2B2B2B",
   );
   if (!svg) {
-    const source = token.source ?? token.raw;
-    return { html: sourceToHtml(source), text: source };
+    return { html: sourceToHtml(node.source), text: node.source };
   }
 
   const style: InlineStyle = {
@@ -549,75 +417,116 @@ function renderMath(token: MathToken, template: ArticleTemplate): RenderedConten
     "max-width": "100%",
     width: "auto",
   };
-  if (token.displayMode) {
+  if (node.displayMode) {
     style.display = "block";
     style.margin = "18px auto";
     style["text-align"] = "center";
   } else {
     style.display = "inline-block";
-    style.height = "1.4em";
+    style["font-size"] = "1em";
+    style["text-indent"] = "0";
+    style.height = "1em";
+    style["vertical-align"] = "-0.05em";
     style.margin = "0 0.15em";
   }
 
-  const tag = token.displayMode ? "section" : "span";
+  const tag = node.displayMode ? "section" : "span";
   return {
-    html: `<${tag} ${styleAttribute(style)}>${styleMathSvg(svg, token.displayMode)}</${tag}>`,
-    text: token.text,
+    html: `<${tag} ${styleAttribute(style)}>${styleMathSvg(svg, node.displayMode)}</${tag}>`,
+    text: node.value,
   };
 }
 
-function renderInlineToken(token: Token, template: ArticleTemplate): RenderedContent {
-  switch (token.type) {
+function renderPhrasingNodes(
+  nodes: readonly PhrasingContent[],
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  let html = "";
+  let text = "";
+  for (const node of nodes) {
+    const rendered = renderPhrasingNode(node, template, definitions);
+    html += rendered.html;
+    text += rendered.text;
+  }
+  return { html, text };
+}
+
+function imageMarkdown(alt: string, url: string, title?: string | null): string {
+  const titlePart = title ? ` "${title}"` : "";
+  return `![${alt}](${url}${titlePart})`;
+}
+
+function renderPhrasingNode(
+  node: PhrasingContent,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  switch (node.type) {
     case "text": {
-      const textToken = token as Tokens.Text;
-      if (textToken.tokens?.length) {
-        return renderInlineTokens(textToken.tokens, template);
-      }
-      return { html: sourceToHtml(textToken.text), text: textToken.text };
+      const textNode = node as Text;
+      return { html: sourceToHtml(textNode.value), text: textNode.value };
     }
-    case "escape": {
-      const escapeToken = token as Tokens.Escape;
-      return { html: sourceToHtml(escapeToken.text), text: escapeToken.text };
-    }
+    case "break":
+      return { html: "<br />", text: "\n" };
     case "strong": {
-      const strongToken = token as Tokens.Strong;
-      const content = renderInlineTokens(strongToken.tokens, template);
+      const strongNode = node as Strong;
+      const content = renderPhrasingNodes(strongNode.children, template, definitions);
       return {
         html: styledTag("strong", "strong", content.html, template),
         text: content.text,
       };
     }
-    case "em": {
-      const emphasisToken = token as Tokens.Em;
-      const content = renderInlineTokens(emphasisToken.tokens, template);
+    case "emphasis": {
+      const emphasisNode = node as Emphasis;
+      const content = renderPhrasingNodes(emphasisNode.children, template, definitions);
       return {
         html: styledTag("em", "emphasis", content.html, template),
         text: content.text,
       };
     }
-    case "del": {
-      const delToken = token as Tokens.Del;
-      const content = renderInlineTokens(delToken.tokens, template);
+    case "delete": {
+      const deleteNode = node as Delete;
+      const content = renderPhrasingNodes(deleteNode.children, template, definitions);
       return {
         html: styledTag("del", "del", content.html, template),
         text: content.text,
       };
     }
-    case "codespan": {
-      const codeToken = token as Tokens.Codespan;
+    case "inlineCode": {
+      const codeNode = node as InlineCode;
       return {
-        html: styledTag("code", "code", escapeHtml(codeToken.text), template),
-        text: codeToken.text,
+        html: styledTag("code", "code", escapeHtml(codeNode.value), template),
+        text: codeNode.value,
       };
     }
     case "link": {
-      const linkToken = token as Tokens.Link;
-      const content = renderInlineTokens(linkToken.tokens, template);
-      const href = safeLinkHref(linkToken.href);
+      const linkNode = node as Link;
+      const content = renderPhrasingNodes(linkNode.children, template, definitions);
+      const href = safeLinkHref(linkNode.url);
       if (!href) {
         return content;
       }
-      const title = linkToken.title ? ` title="${escapeHtml(linkToken.title)}"` : "";
+      const title = linkNode.title ? ` title="${escapeHtml(linkNode.title)}"` : "";
+      return {
+        html: `<a ${styleAttribute(template.styles.link)} href="${escapeHtml(
+          href,
+        )}"${title}>${content.html}</a>`,
+        text: content.text,
+      };
+    }
+    case "linkReference": {
+      const linkNode = node as LinkReference;
+      const definition = definitions.get(linkNode.identifier.toLowerCase());
+      const content = renderPhrasingNodes(linkNode.children, template, definitions);
+      if (!definition) {
+        return content;
+      }
+      const href = safeLinkHref(definition.url);
+      if (!href) {
+        return content;
+      }
+      const title = definition.title ? ` title="${escapeHtml(definition.title)}"` : "";
       return {
         html: `<a ${styleAttribute(template.styles.link)} href="${escapeHtml(
           href,
@@ -626,60 +535,100 @@ function renderInlineToken(token: Token, template: ArticleTemplate): RenderedCon
       };
     }
     case "image": {
-      const imageToken = token as Tokens.Image;
-      return renderImage(imageToken.href, imageToken.text, template, imageToken.raw);
+      const imageNode = node as Image;
+      return renderImage(
+        imageNode.url,
+        imageNode.alt ?? "",
+        template,
+        imageMarkdown(imageNode.alt ?? "", imageNode.url, imageNode.title),
+      );
     }
-    case "checkbox": {
-      const checkboxToken = token as Tokens.Checkbox;
-      const marker = checkboxToken.checked ? "☑" : "☐";
-      return {
-        html: `<span ${styleAttribute(template.styles.strong)}>${marker}</span> `,
-        text: `${marker} `,
-      };
+    case "imageReference": {
+      const imageNode = node as ImageReference;
+      const definition = definitions.get(imageNode.identifier.toLowerCase());
+      const alt = imageNode.alt ?? "";
+      if (!definition) {
+        return { html: sourceToHtml(alt), text: alt };
+      }
+      return renderImage(
+        definition.url,
+        alt,
+        template,
+        imageMarkdown(alt, definition.url, definition.title),
+      );
     }
-    case "br":
-      return { html: "<br />", text: "\n" };
+    case "inlineMath": {
+      const mathNode = node as InlineMath;
+      return renderMath(
+        {
+          value: mathNode.value.trim(),
+          displayMode: false,
+          source: `$${mathNode.value}$`,
+        },
+        template,
+      );
+    }
     case "html":
-      return renderRawHtml(token.raw, template);
-    case "math_inline":
-      return renderMath(token as MathToken, template);
+      return renderRawHtml((node as Html).value, template);
+    case "footnoteReference":
+      return { html: "", text: "" };
     default:
-      return { html: sourceToHtml(token.raw), text: token.raw };
+      if ("value" in node && typeof (node as { value?: unknown }).value === "string") {
+        const value = (node as { value: string }).value;
+        return { html: sourceToHtml(value), text: value };
+      }
+      if ("children" in node && Array.isArray((node as { children?: unknown }).children)) {
+        return renderPhrasingNodes(
+          (node as { children: PhrasingContent[] }).children,
+          template,
+          definitions,
+        );
+      }
+      return { html: "", text: "" };
   }
 }
 
 function renderParagraph(
-  token: Tokens.Paragraph,
+  node: Paragraph,
   slot: "summary" | "paragraph",
   template: ArticleTemplate,
+  definitions: DefinitionMap,
 ): RenderedContent {
-  const content = renderInlineTokens(token.tokens, template);
+  const content = renderPhrasingNodes(node.children, template, definitions);
   return {
     html: styledTag("p", slot, content.html, template),
     text: content.text,
   };
 }
 
-function renderHeading(token: Tokens.Heading, template: ArticleTemplate): RenderedContent {
-  const content = renderInlineTokens(token.tokens, template);
-  const tag = `h${Math.min(6, Math.max(1, token.depth))}`;
+function renderHeading(
+  node: Heading,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const content = renderPhrasingNodes(node.children, template, definitions);
+  const tag = `h${Math.min(6, Math.max(1, node.depth))}`;
   return {
-    html: styledTag(tag, headingSlot(token.depth), content.html, template),
+    html: styledTag(tag, headingSlot(node.depth), content.html, template),
     text: content.text,
   };
 }
 
-function renderCodeBlock(token: Tokens.Code, template: ArticleTemplate): RenderedContent {
+function renderCodeBlock(node: Code, template: ArticleTemplate): RenderedContent {
   return {
     html: `<pre ${styleAttribute(template.styles.codeBlock)}><code ${styleAttribute(
       template.styles.code,
-    )}>${escapeHtml(token.text)}</code></pre>`,
-    text: token.text,
+    )}>${escapeHtml(node.value)}</code></pre>`,
+    text: node.value,
   };
 }
 
-function renderBlockquote(token: Tokens.Blockquote, template: ArticleTemplate): RenderedContent {
-  const content = renderBlockTokens(token.tokens, template, false);
+function renderBlockquote(
+  node: Blockquote,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const content = renderBlockNodes(node.children, template, definitions, false);
   return {
     html: styledTag("blockquote", "blockquote", content.html, template),
     text: content.text,
@@ -687,62 +636,80 @@ function renderBlockquote(token: Tokens.Blockquote, template: ArticleTemplate): 
 }
 
 function renderListItemContent(
-  tokens: readonly Token[],
+  nodes: readonly BlockContent[],
+  loose: boolean,
   template: ArticleTemplate,
+  definitions: DefinitionMap,
 ): RenderedContent {
   let html = "";
-  let inlineText = "";
   const textBlocks: string[] = [];
-  for (const token of tokens) {
-    if (token.type === "space") {
+
+  for (const node of nodes) {
+    if (node.type === "paragraph" && !loose) {
+      const content = renderPhrasingNodes(node.children, template, definitions);
+      html += content.html;
+      if (content.text) {
+        textBlocks.push(content.text);
+      }
       continue;
     }
 
-    const isBlock =
-      token.type === "paragraph" ||
-      token.type === "blockquote" ||
-      token.type === "list" ||
-      token.type === "code" ||
-      token.type === "table" ||
-      token.type === "hr" ||
-      token.type === "math_block";
-    const rendered = isBlock
-      ? renderBlockToken(token, template, false)
-      : renderInlineToken(token, template);
+    const rendered = renderBlockNode(node, template, definitions, false);
     html += rendered.html;
-    if (isBlock) {
-      if (inlineText) {
-        textBlocks.push(inlineText);
-        inlineText = "";
-      }
-      if (rendered.text) {
-        textBlocks.push(rendered.text);
-      }
-    } else {
-      inlineText += rendered.text;
+    if (rendered.text) {
+      textBlocks.push(rendered.text);
     }
   }
-  if (inlineText) {
-    textBlocks.push(inlineText);
-  }
+
   return { html, text: textBlocks.join("\n\n") };
 }
 
-function renderListItem(item: Tokens.ListItem, template: ArticleTemplate): RenderedContent {
-  const content = renderListItemContent(item.tokens, template);
+function renderCheckbox(checked: boolean, template: ArticleTemplate): RenderedContent {
+  const marker = checked ? "☑" : "☐";
   return {
-    html: styledTag("li", "listItem", content.html, template),
-    text: content.text,
+    html: `<span ${styleAttribute(template.styles.strong)}>${marker}</span> `,
+    text: `${marker} `,
   };
 }
 
-function renderList(token: Tokens.List, template: ArticleTemplate): RenderedContent {
-  const tag = token.ordered ? "ol" : "ul";
+function renderListItem(
+  item: ListItem,
+  loose: boolean,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const itemLoose = item.spread ?? loose;
+  const content = renderListItemContent(
+    item.children as BlockContent[],
+    itemLoose,
+    template,
+    definitions,
+  );
+  if (item.checked === null || item.checked === undefined) {
+    return {
+      html: styledTag("li", "listItem", content.html, template),
+      text: content.text,
+    };
+  }
+  const checkbox = renderCheckbox(item.checked, template);
+  return {
+    html: styledTag("li", "listItem", checkbox.html + content.html, template),
+    text: checkbox.text + content.text,
+  };
+}
+
+function renderList(
+  node: List,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const tag = node.ordered ? "ol" : "ul";
   const start =
-    token.ordered && token.start !== "" && token.start !== 1
-      ? ` start="${Math.max(0, Math.floor(token.start))}"`
+    node.ordered && node.start !== null && node.start !== undefined && node.start !== 1
+      ? ` start="${Math.max(0, Math.floor(node.start))}"`
       : "";
-  const items = token.items.map((item) => renderListItem(item, template));
+  const loose = Boolean(node.spread);
+  const items = node.children.map((item) => renderListItem(item, loose, template, definitions));
   return {
     html: `<${tag} ${styleAttribute(template.styles.list)}${start}>${items
       .map((item) => item.html)
@@ -751,34 +718,40 @@ function renderList(token: Tokens.List, template: ArticleTemplate): RenderedCont
   };
 }
 
-function renderTableCell(cell: Tokens.TableCell, template: ArticleTemplate): RenderedContent {
-  return renderInlineTokens(cell.tokens, template);
+function renderTableCell(
+  cell: TableCell,
+  tag: "th" | "td",
+  align: AlignType,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const content = renderPhrasingNodes(cell.children, template, definitions);
+  const style: InlineStyle = {
+    ...(tag === "th" ? template.styles.tableHeader : template.styles.tableCell),
+  };
+  if (align) {
+    style["text-align"] = align;
+  }
+  return {
+    html: `<${tag} ${styleAttribute(style)}>${content.html}</${tag}>`,
+    text: content.text,
+  };
 }
 
-function renderTable(token: Tokens.Table, template: ArticleTemplate): RenderedContent {
-  const headerCells = token.header.map((cell) => {
-    const content = renderTableCell(cell, template);
-    const style: InlineStyle = { ...template.styles.tableHeader };
-    if (cell.align) {
-      style["text-align"] = cell.align;
-    }
-    return {
-      html: `<th ${styleAttribute(style)}>${content.html}</th>`,
-      text: content.text,
-    };
-  });
-  const rows = token.rows.map((row) =>
-    row.map((cell) => {
-      const content = renderTableCell(cell, template);
-      const style: InlineStyle = { ...template.styles.tableCell };
-      if (cell.align) {
-        style["text-align"] = cell.align;
-      }
-      return {
-        html: `<td ${styleAttribute(style)}>${content.html}</td>`,
-        text: content.text,
-      };
-    }),
+function renderTable(
+  node: Table,
+  template: ArticleTemplate,
+  definitions: DefinitionMap,
+): RenderedContent {
+  const align = node.align ?? [];
+  const [headerRow, ...bodyRows] = node.children as TableRow[];
+  const headerCells = (headerRow?.children ?? []).map((cell, index) =>
+    renderTableCell(cell, "th", align[index], template, definitions),
+  );
+  const rows = bodyRows.map((row) =>
+    row.children.map((cell, index) =>
+      renderTableCell(cell, "td", align[index], template, definitions),
+    ),
   );
   const headerText = headerCells.map((cell) => cell.text).join("\t");
   const rowText = rows.map((row) => row.map((cell) => cell.text).join("\t"));
@@ -912,55 +885,77 @@ function renderUnsupportedBlock(raw: string, template: ArticleTemplate): Rendere
   };
 }
 
-function renderBlockToken(
-  token: Token,
+function renderBlockNode(
+  node: RootContent | BlockContent,
   template: ArticleTemplate,
+  definitions: DefinitionMap,
   summaryPending: boolean,
 ): RenderedContent {
-  switch (token.type) {
+  switch (node.type) {
     case "heading":
-      return renderHeading(token as Tokens.Heading, template);
+      return renderHeading(node as Heading, template, definitions);
     case "paragraph":
       return renderParagraph(
-        token as Tokens.Paragraph,
+        node as Paragraph,
         summaryPending ? "summary" : "paragraph",
         template,
+        definitions,
       );
     case "blockquote":
-      return renderBlockquote(token as Tokens.Blockquote, template);
+      return renderBlockquote(node as Blockquote, template, definitions);
     case "list":
-      return renderList(token as Tokens.List, template);
+      return renderList(node as List, template, definitions);
     case "code":
-      return renderCodeBlock(token as Tokens.Code, template);
+      return renderCodeBlock(node as Code, template);
     case "table":
-      return renderTable(token as Tokens.Table, template);
-    case "hr":
+      return renderTable(node as Table, template, definitions);
+    case "thematicBreak":
       return { html: `<hr ${styleAttribute(template.styles.hr)} />`, text: "---" };
     case "html":
-      return renderRawHtml(token.raw, template);
-    case "math_block":
-      return renderMath(token as MathToken, template);
-    case "def":
-    case "space":
+      return renderRawHtml((node as Html).value, template);
+    case "math": {
+      const mathNode = node as MdastMath;
+      return renderMath(
+        {
+          value: mathNode.value.trim(),
+          displayMode: true,
+          source: `$$\n${mathNode.value}\n$$`,
+        },
+        template,
+      );
+    }
+    case "definition":
+    case "footnoteDefinition":
+    case "yaml":
       return { html: "", text: "" };
-    case "br":
-      return { html: "<br />", text: "\n" };
     default:
-      return renderUnsupportedBlock(token.raw, template);
+      if ("value" in node && typeof (node as { value?: unknown }).value === "string") {
+        return renderUnsupportedBlock((node as { value: string }).value, template);
+      }
+      if ("children" in node && Array.isArray((node as { children?: unknown }).children)) {
+        return renderBlockNodes(
+          (node as { children: Content[] }).children,
+          template,
+          definitions,
+          false,
+        );
+      }
+      return { html: "", text: "" };
   }
 }
 
-function renderBlockTokens(
-  tokens: readonly Token[],
+function renderBlockNodes(
+  nodes: readonly Content[],
   template: ArticleTemplate,
+  definitions: DefinitionMap,
   summaryPending: boolean,
 ): RenderedContent {
   const blocks: RenderedContent[] = [];
-  for (const token of tokens) {
-    if (token.type === "space") {
+  for (const node of nodes) {
+    if (node.type === "definition" || node.type === "footnoteDefinition") {
       continue;
     }
-    const block = renderBlockToken(token, template, summaryPending);
+    const block = renderBlockNode(node, template, definitions, summaryPending);
     if (block.html || block.text) {
       blocks.push(block);
     }
@@ -971,6 +966,10 @@ function renderBlockTokens(
   };
 }
 
+function parseMarkdown(markdown: string): Root {
+  return markdownParser.parse(normalizeTexDelimiters(markdown)) as Root;
+}
+
 export function renderWechatHtml(
   markdown: string,
   template: ArticleTemplate,
@@ -979,19 +978,22 @@ export function renderWechatHtml(
     return { html: "", text: "" };
   }
 
-  const tokens = markedWithMath.lexer(protectInlineMath(markdown));
+  const tree = parseMarkdown(markdown);
+  const definitions: DefinitionMap = new Map();
+  collectDefinitions(tree.children, definitions);
+
   let firstH1Seen = false;
   let summaryPending = false;
   const blocks: RenderedContent[] = [];
 
-  for (const token of tokens) {
-    if (token.type === "space") {
+  for (const node of tree.children) {
+    if (node.type === "definition" || node.type === "footnoteDefinition") {
       continue;
     }
 
-    if (token.type === "heading") {
-      const headingToken = token as Tokens.Heading;
-      if (!firstH1Seen && headingToken.depth === 1) {
+    if (node.type === "heading") {
+      const heading = node as Heading;
+      if (!firstH1Seen && heading.depth === 1) {
         firstH1Seen = true;
         summaryPending = true;
       } else if (firstH1Seen) {
@@ -999,12 +1001,12 @@ export function renderWechatHtml(
       }
     }
 
-    const block = renderBlockToken(token, template, summaryPending);
+    const block = renderBlockNode(node, template, definitions, summaryPending);
     if (block.html || block.text) {
       blocks.push(block);
     }
 
-    if (token.type === "paragraph" && summaryPending) {
+    if (node.type === "paragraph" && summaryPending) {
       summaryPending = false;
     }
   }

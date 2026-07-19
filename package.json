@@ -11,12 +11,17 @@
     "deploy": "rsync -avz --progress ./dist/ mioyi-server:/var/www/mp-typesetting/"
   },
   "dependencies": {
-    "@milkdown/kit": "7.21.3",
+    "@milkdown/crepe": "7.21.3",
     "astro": "^7.1.1",
-    "marked": "18.0.6",
-    "mathjax-full": "3.2.2"
+    "mathjax-full": "3.2.2",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5"
   },
   "devDependencies": {
+    "@types/mdast": "4.0.4",
+    "mdast-util-math": "3.0.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   },

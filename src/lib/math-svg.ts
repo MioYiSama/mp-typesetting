@@ -42,8 +42,8 @@ const SVG_OPENING_TAG = /<svg\b[^>]*>/i;
 
 export function styleMathSvg(svg: string, displayMode: boolean): string {
   const layout = displayMode
-    ? "display:block;height:auto;max-width:100%;width:auto;"
-    : "display:inline-block;height:1.4em;vertical-align:middle;width:auto;";
+    ? "display:block;height:auto;margin:0 auto;max-width:100%;width:auto;"
+    : "display:inline-block;height:1em;vertical-align:baseline;width:auto;";
   return svg.replace(SVG_OPENING_TAG, (openingTag) => {
     if (/style="/i.test(openingTag)) {
       return openingTag.replace(/style="[^"]*"/i, `style="${layout}"`);
