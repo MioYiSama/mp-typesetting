@@ -66,7 +66,9 @@ vp exec astro dev stop
 
 ## Markdown 与图片策略
 
-渲染器支持 CommonMark 和 GFM 元素：`h1`–`h6`、段落、加粗、斜体、删除线、链接、无序/有序列表、任务列表、引用、行内代码、代码块、表格、分隔线、经过校验的图片，以及安全的原始 HTML。第一个 `h1` 后、下一个标题前的第一个段落会使用摘要样式。
+渲染器支持 CommonMark、GFM 和受控 container directive：`h1`–`h6`、段落、加粗、斜体、删除线、链接、无序/有序列表、任务列表、引用、行内代码、代码块、表格、分隔线、经过校验的图片、图片说明、`:::note` / `:::tip` / `:::warning` 提示块，以及安全的原始 HTML。第一个 `h1` 会成为文章标题；它之后、下一个任意层级标题之前的第一个段落会成为摘要。
+
+去掉标题、摘要和 definition 节点后，每个 `h2` 开启一个章节；下一个 `h2` 前的所有块（包括其他标题、段落、列表、引用、代码、表格、图片和公式）都留在该章节正文。第一个 `h2` 前的剩余块是导言；没有 `h1` 或 `h2` 时，标题/摘要或章节槽位为空，空布局容器会自动省略。
 
 数学公式使用 MathJax 转换为不依赖外部资源的内联 SVG，再写入 HTML，避免 MathML、外部 CSS 和脚本，适合直接粘贴到公众号编辑器：
 
@@ -97,19 +99,24 @@ image/webp
 
 ## 模板
 
-| ID                 | 名称       |
-| :----------------- | :--------- |
-| `red-government`   | 红色政务风 |
-| `campus-fresh`     | 校园清新风 |
-| `tech-blue`        | 科技蓝     |
-| `minimal-magazine` | 简约杂志风 |
+| ID                 | 名称         |
+| :----------------- | :----------- |
+| `red-government`   | 红色政务风   |
+| `campus-fresh`     | 校园清新风   |
+| `tech-blue`        | 科技蓝       |
+| `minimal-magazine` | 简约杂志风   |
+| `green-education`  | 高校赋能教研 |
 
-模板文件位于 `src/templates/`，通过 `import.meta.glob()` 按需加载。每套模板包含 root、标题、段落、强调、引用、列表、代码、表格、链接、图片和公式等元素的完整内联样式。
+模板文件是 `TemplateDefinition`：包含 23 个 Markdown 内容样式槽、`article` / `section` 两棵声明式布局树、受限 SVG / 图片装饰、directive 提示块和可选主题变量，以及安全的内联样式。布局只允许 `section` / `div` 容器，模板不能注入固定文案、任意 HTML、class、id 或 `<style>` block。模板通过 `src/templates/registry.ts` 惰性注册，新增模板只需创建一个 `*.template.ts` 定义并添加一条 registry 记录；`TemplateId` 和下拉选项会自动派生。
+
+完整的槽位、布局规则、CSS 白名单、模板骨架和排查清单见 [模板编写指南](docs/template-authoring.md)。
 
 ## 项目结构
 
 ```text
 /
+├── docs/
+│   └── template-authoring.md
 ├── examples/
 │   ├── minimal.md
 │   └── zhijiao.md
@@ -125,6 +132,9 @@ image/webp
 │   │   └── app.ts
 │   └── templates/
 │       ├── catalog.ts
+│       ├── layout.ts
+│       ├── registry.ts
+│       ├── resolve.ts
 │       ├── types.ts
 │       └── *.template.ts
 ├── astro.config.mjs
@@ -141,4 +151,5 @@ image/webp
 相关文档：
 
 - [Astro 文档](https://docs.astro.build/)
+- [模板编写指南](docs/template-authoring.md)
 - [Vite+ 文档](https://viteplus.dev/guide/)

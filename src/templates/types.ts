@@ -1,7 +1,4 @@
-export type TemplateId = "red-government" | "campus-fresh" | "tech-blue" | "minimal-magazine";
-
 export type StyleSlot =
-  | "root"
   | "title"
   | "summary"
   | "sectionHeading"
@@ -22,10 +19,16 @@ export type StyleSlot =
   | "tableCell"
   | "hr"
   | "image"
-  | "formula";
+  | "imageCaption"
+  | "formula"
+  | "callout";
 
 export type AllowedCssProperty =
+  | "align-items"
   | "background-color"
+  | "background-image"
+  | "background-position"
+  | "background-size"
   | "border"
   | "border-bottom"
   | "border-top"
@@ -35,11 +38,15 @@ export type AllowedCssProperty =
   | "box-sizing"
   | "color"
   | "display"
+  | "flex-direction"
+  | "flex-wrap"
   | "font-family"
   | "font-size"
   | "font-style"
   | "font-weight"
+  | "gap"
   | "height"
+  | "justify-content"
   | "letter-spacing"
   | "line-height"
   | "margin"
@@ -57,8 +64,61 @@ export type AllowedCssProperty =
 
 export type InlineStyle = Partial<Record<AllowedCssProperty, string>>;
 
-export interface ArticleTemplate {
-  id: TemplateId;
+export interface TemplateTheme {
+  primary: string;
+  secondary: string;
+  background: string;
+  surface: string;
+  text: string;
+  accent: string;
+}
+
+export type TemplateStyleMap = Record<StyleSlot, InlineStyle>;
+export type TemplateStyleFactory = (theme: TemplateTheme) => TemplateStyleMap;
+
+export const articleLayoutSlots = ["title", "summary", "intro", "sections"] as const;
+export const sectionLayoutSlots = ["heading", "body"] as const;
+
+export type ArticleLayoutSlot = (typeof articleLayoutSlots)[number];
+export type SectionLayoutSlot = (typeof sectionLayoutSlots)[number];
+export type LayoutTag = "section" | "div";
+
+export type LayoutNode<Slot extends string> =
+  | { kind: "slot"; slot: Slot }
+  | {
+      kind: "container";
+      tag: LayoutTag;
+      style: InlineStyle;
+      children: readonly LayoutNode<Slot>[];
+    }
+  | {
+      kind: "decoration";
+      tag: "svg";
+      attributes: Record<string, string>;
+      innerHTML: string;
+    }
+  | {
+      kind: "image-decoration";
+      src: string;
+      style: InlineStyle;
+    };
+
+export interface TemplateLayout {
+  article: LayoutNode<ArticleLayoutSlot>;
+  section: LayoutNode<SectionLayoutSlot>;
+}
+
+export interface TemplateDefinition {
+  theme?: TemplateTheme;
+  styles: TemplateStyleMap | TemplateStyleFactory;
+  layout: TemplateLayout;
+}
+
+export interface ResolvedTemplateDefinition extends Omit<TemplateDefinition, "styles"> {
+  styles: TemplateStyleMap;
+}
+
+export interface ArticleTemplate<Id extends string> extends ResolvedTemplateDefinition {
+  id: Id;
   name: string;
-  styles: Record<StyleSlot, InlineStyle>;
 }

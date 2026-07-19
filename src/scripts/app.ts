@@ -6,7 +6,8 @@ import { copyRichHtml } from "../lib/clipboard";
 import { createBase64ImageUploader, type ImageUploadState } from "../lib/image-upload";
 import { renderWechatHtml } from "../lib/render-wechat";
 import { loadTemplate, templateOptions } from "../templates/catalog";
-import type { ArticleTemplate, TemplateId } from "../templates/types";
+import type { ArticleTemplate } from "../templates/types";
+import type { TemplateId } from "../templates/registry";
 
 const workspaceElementCandidate = document.querySelector<HTMLDivElement>("#workspace");
 const workspaceDividerCandidate = document.querySelector<HTMLDivElement>("#workspace-divider");
@@ -48,7 +49,7 @@ for (const option of templateOptions) {
 
 templateSelect.value = "red-government";
 
-let currentTemplate: ArticleTemplate | null = null;
+let currentTemplate: ArticleTemplate<TemplateId> | null = null;
 let currentMarkdown = defaultMarkdown;
 let templateLoading = true;
 let pendingImageUploads = 0;
@@ -158,7 +159,7 @@ function updateDividerOrientation(): void {
   );
 }
 
-function showRenderedPreview(markdown: string, template: ArticleTemplate): void {
+function showRenderedPreview(markdown: string, template: ArticleTemplate<TemplateId>): void {
   currentMarkdown = markdown;
 
   if (!markdown.trim()) {

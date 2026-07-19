@@ -25,19 +25,32 @@ import type {
   TableRow,
   Text,
 } from "mdast";
+import remarkDirective from "remark-directive";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import type { ContainerDirective } from "mdast-util-directive";
 import type { Math as MdastMath, InlineMath } from "mdast-util-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { renderMathSvg, styleMathSvg } from "./math-svg";
-import type { ArticleTemplate, InlineStyle, StyleSlot } from "../templates/types";
+import { resolveTemplateDefinition } from "../templates/resolve";
+import type {
+  InlineStyle,
+  LayoutNode,
+  ResolvedTemplateDefinition,
+  StyleSlot,
+  TemplateDefinition,
+} from "../templates/types";
 
 const ALLOWED_IMAGE_SOURCE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
 const UNSAFE_CONTROL_CHARACTER = /\p{Cc}/u;
 const ALLOWED_STYLE_PROPERTIES: readonly (keyof InlineStyle)[] = [
+  "align-items",
   "background-color",
+  "background-image",
+  "background-position",
+  "background-size",
   "border",
   "border-bottom",
   "border-top",
@@ -47,11 +60,15 @@ const ALLOWED_STYLE_PROPERTIES: readonly (keyof InlineStyle)[] = [
   "box-sizing",
   "color",
   "display",
+  "flex-direction",
+  "flex-wrap",
   "font-family",
   "font-size",
   "font-style",
   "font-weight",
+  "gap",
   "height",
+  "justify-content",
   "letter-spacing",
   "line-height",
   "margin",
@@ -127,7 +144,23 @@ type MathNode = {
 
 type DefinitionMap = Map<string, { url: string; title: string | null | undefined }>;
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+type ArticleSection = {
+  heading: Heading;
+  body: Content[];
+};
+
+type ArticleRegions = {
+  title?: Heading;
+  summary?: Paragraph;
+  intro: Content[];
+  sections: ArticleSection[];
+};
+
+const markdownParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkDirective)
+  .use(remarkMath);
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -152,9 +185,39 @@ function sourceToHtml(value: string): string {
   return escapeHtml(value).replace(/\r\n|\r|\n/g, "<br />");
 }
 
+function isSafeBackgroundImage(value: string): boolean {
+  const normalized = value.trim();
+  if (UNSAFE_CONTROL_CHARACTER.test(normalized)) {
+    return false;
+  }
+  if (/^linear-gradient\(/i.test(normalized)) {
+    return (
+      normalized.endsWith(")") &&
+      !/[<>;]/.test(normalized) &&
+      !/url\s*\(|javascript:|expression\s*\(/i.test(normalized)
+    );
+  }
+  return /^url\(\s*["']data:image\/svg\+xml(?:;base64)?,[A-Za-z0-9+/=%#.,_~:() -]+["']\s*\)$/i.test(
+    normalized,
+  );
+}
+
+function isSafeStyleValue(property: keyof InlineStyle, value: unknown): value is string {
+  if (typeof value !== "string" || UNSAFE_CONTROL_CHARACTER.test(value)) {
+    return false;
+  }
+  if (property === "background-image") {
+    return isSafeBackgroundImage(value);
+  }
+  return !/[<>;{}]/.test(value) && !/(?:javascript:|url\s*\(|expression\s*\(|@import)/i.test(value);
+}
+
 export function styleToString(style: InlineStyle): string {
-  return ALLOWED_STYLE_PROPERTIES.filter((property) => style[property] !== undefined)
-    .map((property) => `${property}: ${style[property]}`)
+  return ALLOWED_STYLE_PROPERTIES.map((property) => {
+    const value = style[property];
+    return isSafeStyleValue(property, value) ? `${property}: ${value}` : "";
+  })
+    .filter(Boolean)
     .join("; ");
 }
 
@@ -166,7 +229,7 @@ function styledTag(
   tag: string,
   slot: StyleSlot,
   content: string,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
 ): string {
   return `<${tag} ${styleAttribute(template.styles[slot])}>${content}</${tag}>`;
 }
@@ -382,7 +445,7 @@ function collectDefinitions(nodes: readonly Content[], map: DefinitionMap): void
 function renderImage(
   source: string,
   altText: string,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   raw: string,
   allowRelative = true,
 ): RenderedContent {
@@ -393,15 +456,18 @@ function renderImage(
   const normalizedSource = source.trim().startsWith("//")
     ? `https:${source.trim()}`
     : source.trim();
+  const imageHtml = `<img ${styleAttribute(template.styles.image)} src="${escapeHtml(
+    normalizedSource,
+  )}" alt="${escapeHtml(altText)}" />`;
   return {
-    html: `<img ${styleAttribute(template.styles.image)} src="${escapeHtml(
-      normalizedSource,
-    )}" alt="${escapeHtml(altText)}" />`,
+    html: alt
+      ? `<div>${imageHtml}${styledTag("span", "imageCaption", sourceToHtml(alt), template)}</div>`
+      : imageHtml,
     text: alt ? `[图片：${altText}]` : "[图片]",
   };
 }
 
-function renderMath(node: MathNode, template: ArticleTemplate): RenderedContent {
+function renderMath(node: MathNode, template: ResolvedTemplateDefinition): RenderedContent {
   const svg = renderMathSvg(
     node.value,
     node.displayMode,
@@ -439,7 +505,7 @@ function renderMath(node: MathNode, template: ArticleTemplate): RenderedContent 
 
 function renderPhrasingNodes(
   nodes: readonly PhrasingContent[],
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   let html = "";
@@ -459,7 +525,7 @@ function imageMarkdown(alt: string, url: string, title?: string | null): string 
 
 function renderPhrasingNode(
   node: PhrasingContent,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   switch (node.type) {
@@ -573,16 +639,22 @@ function renderPhrasingNode(
     case "footnoteReference":
       return { html: "", text: "" };
     default:
-      if ("value" in node && typeof (node as { value?: unknown }).value === "string") {
-        const value = (node as { value: string }).value;
-        return { html: sourceToHtml(value), text: value };
+      const fallbackNode: unknown = node;
+      if (
+        typeof fallbackNode === "object" &&
+        fallbackNode !== null &&
+        "value" in fallbackNode &&
+        typeof fallbackNode.value === "string"
+      ) {
+        return { html: sourceToHtml(fallbackNode.value), text: fallbackNode.value };
       }
-      if ("children" in node && Array.isArray((node as { children?: unknown }).children)) {
-        return renderPhrasingNodes(
-          (node as { children: PhrasingContent[] }).children,
-          template,
-          definitions,
-        );
+      if (
+        typeof fallbackNode === "object" &&
+        fallbackNode !== null &&
+        "children" in fallbackNode &&
+        Array.isArray(fallbackNode.children)
+      ) {
+        return renderPhrasingNodes(fallbackNode.children, template, definitions);
       }
       return { html: "", text: "" };
   }
@@ -591,7 +663,7 @@ function renderPhrasingNode(
 function renderParagraph(
   node: Paragraph,
   slot: "summary" | "paragraph",
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const content = renderPhrasingNodes(node.children, template, definitions);
@@ -603,7 +675,7 @@ function renderParagraph(
 
 function renderHeading(
   node: Heading,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const content = renderPhrasingNodes(node.children, template, definitions);
@@ -614,7 +686,7 @@ function renderHeading(
   };
 }
 
-function renderCodeBlock(node: Code, template: ArticleTemplate): RenderedContent {
+function renderCodeBlock(node: Code, template: ResolvedTemplateDefinition): RenderedContent {
   return {
     html: `<pre ${styleAttribute(template.styles.codeBlock)}><code ${styleAttribute(
       template.styles.code,
@@ -625,20 +697,48 @@ function renderCodeBlock(node: Code, template: ArticleTemplate): RenderedContent
 
 function renderBlockquote(
   node: Blockquote,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
-  const content = renderBlockNodes(node.children, template, definitions, false);
+  const content = renderBlockNodes(node.children, template, definitions);
   return {
     html: styledTag("blockquote", "blockquote", content.html, template),
     text: content.text,
   };
 }
 
+const CALLOUT_DIRECTIVES = new Set(["note", "tip", "info", "warning", "danger"]);
+
+function renderCallout(
+  node: ContainerDirective,
+  template: ResolvedTemplateDefinition,
+  definitions: DefinitionMap,
+): RenderedContent {
+  if (!CALLOUT_DIRECTIVES.has(node.name.toLowerCase())) {
+    return renderBlockNodes(node.children as BlockContent[], template, definitions);
+  }
+
+  const children = node.children as BlockContent[];
+  const firstChild = children[0];
+  const hasLabel =
+    firstChild?.type === "paragraph" &&
+    Boolean((firstChild.data as { directiveLabel?: boolean } | undefined)?.directiveLabel);
+  const label = hasLabel
+    ? renderPhrasingNodes((firstChild as Paragraph).children, template, definitions)
+    : { html: "", text: "" };
+  const content = renderBlockNodes(hasLabel ? children.slice(1) : children, template, definitions);
+  return {
+    html: `<section ${styleAttribute(template.styles.callout)}>${
+      label.text ? `<div ${styleAttribute(template.styles.strong)}>${label.html}</div>` : ""
+    }${content.html}</section>`,
+    text: [label.text, content.text].filter(Boolean).join("\n\n"),
+  };
+}
+
 function renderListItemContent(
   nodes: readonly BlockContent[],
   loose: boolean,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   let html = "";
@@ -654,7 +754,7 @@ function renderListItemContent(
       continue;
     }
 
-    const rendered = renderBlockNode(node, template, definitions, false);
+    const rendered = renderBlockNode(node, template, definitions);
     html += rendered.html;
     if (rendered.text) {
       textBlocks.push(rendered.text);
@@ -664,7 +764,7 @@ function renderListItemContent(
   return { html, text: textBlocks.join("\n\n") };
 }
 
-function renderCheckbox(checked: boolean, template: ArticleTemplate): RenderedContent {
+function renderCheckbox(checked: boolean, template: ResolvedTemplateDefinition): RenderedContent {
   const marker = checked ? "☑" : "☐";
   return {
     html: `<span ${styleAttribute(template.styles.strong)}>${marker}</span> `,
@@ -675,7 +775,7 @@ function renderCheckbox(checked: boolean, template: ArticleTemplate): RenderedCo
 function renderListItem(
   item: ListItem,
   loose: boolean,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const itemLoose = item.spread ?? loose;
@@ -700,7 +800,7 @@ function renderListItem(
 
 function renderList(
   node: List,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const tag = node.ordered ? "ol" : "ul";
@@ -722,7 +822,7 @@ function renderTableCell(
   cell: TableCell,
   tag: "th" | "td",
   align: AlignType,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const content = renderPhrasingNodes(cell.children, template, definitions);
@@ -740,7 +840,7 @@ function renderTableCell(
 
 function renderTable(
   node: Table,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
 ): RenderedContent {
   const align = node.align ?? [];
@@ -769,7 +869,7 @@ function renderTable(
   };
 }
 
-function renderRawTag(rawTag: string, template: ArticleTemplate): RenderedContent {
+function renderRawTag(rawTag: string, template: ResolvedTemplateDefinition): RenderedContent {
   if (rawTag.startsWith("<!--")) {
     return { html: "", text: "" };
   }
@@ -856,7 +956,7 @@ function renderRawTag(rawTag: string, template: ArticleTemplate): RenderedConten
   return { html: `<${name} ${styleAttribute(style)}${start}>`, text: "" };
 }
 
-function renderRawHtml(raw: string, template: ArticleTemplate): RenderedContent {
+function renderRawHtml(raw: string, template: ResolvedTemplateDefinition): RenderedContent {
   let html = "";
   let text = "";
   let lastIndex = 0;
@@ -878,7 +978,10 @@ function renderRawHtml(raw: string, template: ArticleTemplate): RenderedContent 
   };
 }
 
-function renderUnsupportedBlock(raw: string, template: ArticleTemplate): RenderedContent {
+function renderUnsupportedBlock(
+  raw: string,
+  template: ResolvedTemplateDefinition,
+): RenderedContent {
   return {
     html: styledTag("p", "paragraph", sourceToHtml(raw), template),
     text: raw,
@@ -887,20 +990,18 @@ function renderUnsupportedBlock(raw: string, template: ArticleTemplate): Rendere
 
 function renderBlockNode(
   node: RootContent | BlockContent,
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
-  summaryPending: boolean,
 ): RenderedContent {
+  if ((node as { type?: string }).type === "containerDirective") {
+    return renderCallout(node as unknown as ContainerDirective, template, definitions);
+  }
+
   switch (node.type) {
     case "heading":
       return renderHeading(node as Heading, template, definitions);
     case "paragraph":
-      return renderParagraph(
-        node as Paragraph,
-        summaryPending ? "summary" : "paragraph",
-        template,
-        definitions,
-      );
+      return renderParagraph(node as Paragraph, "paragraph", template, definitions);
     case "blockquote":
       return renderBlockquote(node as Blockquote, template, definitions);
     case "list":
@@ -929,16 +1030,11 @@ function renderBlockNode(
     case "yaml":
       return { html: "", text: "" };
     default:
-      if ("value" in node && typeof (node as { value?: unknown }).value === "string") {
-        return renderUnsupportedBlock((node as { value: string }).value, template);
+      if ("value" in node && typeof node.value === "string") {
+        return renderUnsupportedBlock(node.value, template);
       }
-      if ("children" in node && Array.isArray((node as { children?: unknown }).children)) {
-        return renderBlockNodes(
-          (node as { children: Content[] }).children,
-          template,
-          definitions,
-          false,
-        );
+      if ("children" in node && Array.isArray(node.children)) {
+        return renderBlockNodes(node.children, template, definitions);
       }
       return { html: "", text: "" };
   }
@@ -946,16 +1042,15 @@ function renderBlockNode(
 
 function renderBlockNodes(
   nodes: readonly Content[],
-  template: ArticleTemplate,
+  template: ResolvedTemplateDefinition,
   definitions: DefinitionMap,
-  summaryPending: boolean,
 ): RenderedContent {
   const blocks: RenderedContent[] = [];
   for (const node of nodes) {
     if (node.type === "definition" || node.type === "footnoteDefinition") {
       continue;
     }
-    const block = renderBlockNode(node, template, definitions, summaryPending);
+    const block = renderBlockNode(node, template, definitions);
     if (block.html || block.text) {
       blocks.push(block);
     }
@@ -966,55 +1061,308 @@ function renderBlockNodes(
   };
 }
 
+function isDefinitionNode(node: Content): boolean {
+  return node.type === "definition" || node.type === "footnoteDefinition";
+}
+
+function isHeadingNode(node: Content): node is Heading {
+  return node.type === "heading";
+}
+
+function isParagraphNode(node: Content): node is Paragraph {
+  return node.type === "paragraph";
+}
+
+function partitionArticle(nodes: readonly Content[]): ArticleRegions {
+  const visibleNodes = nodes.filter((node) => !isDefinitionNode(node));
+  let title: Heading | undefined;
+  let titleIndex = -1;
+
+  for (let index = 0; index < visibleNodes.length; index += 1) {
+    const node = visibleNodes[index];
+    if (isHeadingNode(node) && node.depth === 1) {
+      title = node;
+      titleIndex = index;
+      break;
+    }
+  }
+
+  let summary: Paragraph | undefined;
+  let summaryIndex = -1;
+  if (titleIndex >= 0) {
+    for (let index = titleIndex + 1; index < visibleNodes.length; index += 1) {
+      const node = visibleNodes[index];
+      if (isHeadingNode(node)) {
+        break;
+      }
+      if (isParagraphNode(node)) {
+        summary = node;
+        summaryIndex = index;
+        break;
+      }
+    }
+  }
+
+  const remainingNodes = visibleNodes.filter(
+    (_node, index) => index !== titleIndex && index !== summaryIndex,
+  );
+  const intro: Content[] = [];
+  const sections: ArticleSection[] = [];
+  let currentSection: ArticleSection | undefined;
+
+  for (const node of remainingNodes) {
+    if (isHeadingNode(node) && node.depth === 2) {
+      currentSection = { heading: node, body: [] };
+      sections.push(currentSection);
+    } else if (currentSection) {
+      currentSection.body.push(node);
+    } else {
+      intro.push(node);
+    }
+  }
+
+  return { title, summary, intro, sections };
+}
+
+const SAFE_SVG_OUTER_ATTRIBUTES: Record<string, string> = {
+  "aria-hidden": "aria-hidden",
+  fill: "fill",
+  height: "height",
+  opacity: "opacity",
+  stroke: "stroke",
+  "stroke-linecap": "stroke-linecap",
+  "stroke-linejoin": "stroke-linejoin",
+  "stroke-width": "stroke-width",
+  viewbox: "viewBox",
+  width: "width",
+  xmlns: "xmlns",
+};
+const SAFE_SVG_CHILD_ATTRIBUTES: Record<string, string> = {
+  cx: "cx",
+  cy: "cy",
+  d: "d",
+  fill: "fill",
+  "fill-rule": "fill-rule",
+  height: "height",
+  opacity: "opacity",
+  points: "points",
+  r: "r",
+  rx: "rx",
+  ry: "ry",
+  stroke: "stroke",
+  "stroke-linecap": "stroke-linecap",
+  "stroke-linejoin": "stroke-linejoin",
+  "stroke-width": "stroke-width",
+  transform: "transform",
+  width: "width",
+  x: "x",
+  x1: "x1",
+  x2: "x2",
+  y: "y",
+  y1: "y1",
+  y2: "y2",
+};
+const SAFE_SVG_CHILD_TAGS: Record<string, true> = {
+  circle: true,
+  ellipse: true,
+  line: true,
+  path: true,
+  polygon: true,
+  polyline: true,
+  rect: true,
+};
+
+function serializeSafeSvgAttributes(
+  attributes: Record<string, string>,
+  allowed: Record<string, string>,
+): string | null {
+  const seen = new Set<string>();
+  const serialized: string[] = [];
+  for (const [rawName, value] of Object.entries(attributes)) {
+    const name = allowed[rawName.toLowerCase()];
+    if (!name || seen.has(name) || typeof value !== "string") {
+      return null;
+    }
+    if (
+      UNSAFE_CONTROL_CHARACTER.test(value) ||
+      /[<>]/.test(value) ||
+      /(?:javascript:|url\s*\(|data:)/i.test(value)
+    ) {
+      return null;
+    }
+    seen.add(name);
+    serialized.push(`${name}="${escapeHtml(value)}"`);
+  }
+  return serialized.join(" ");
+}
+
+function sanitizeSvgChildTag(rawTag: string): string | null {
+  const tagMatch = rawTag.match(/^<\s*(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)/);
+  if (!tagMatch || tagMatch[1] || !SAFE_SVG_CHILD_TAGS[tagMatch[2].toLowerCase()]) {
+    return null;
+  }
+  const tagName = tagMatch[2].toLowerCase();
+  const remainder = rawTag.slice(tagMatch[0].length, -1);
+  if (!/\/\s*$/.test(remainder)) {
+    return null;
+  }
+  const attributeSource = remainder.replace(/\/\s*$/, "").trim();
+  const attributes: Record<string, string> = {};
+  RAW_ATTRIBUTE_PATTERN.lastIndex = 0;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = RAW_ATTRIBUTE_PATTERN.exec(attributeSource))) {
+    if (attributeSource.slice(cursor, match.index).trim()) {
+      return null;
+    }
+    if (Object.hasOwn(attributes, match[1])) {
+      return null;
+    }
+    attributes[match[1]] = match[2] ?? match[3] ?? match[4] ?? "";
+    cursor = match.index + match[0].length;
+  }
+  if (attributeSource.slice(cursor).trim()) {
+    return null;
+  }
+  const serialized = serializeSafeSvgAttributes(attributes, SAFE_SVG_CHILD_ATTRIBUTES);
+  if (serialized === null) {
+    return null;
+  }
+  return `<${tagName}${serialized ? ` ${serialized}` : ""} />`;
+}
+
+function sanitizeSvgInnerHtml(innerHTML: string): string | null {
+  if (UNSAFE_CONTROL_CHARACTER.test(innerHTML)) {
+    return null;
+  }
+  let output = "";
+  let lastIndex = 0;
+  RAW_TAG_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = RAW_TAG_PATTERN.exec(innerHTML))) {
+    if (innerHTML.slice(lastIndex, match.index).trim()) {
+      return null;
+    }
+    const sanitizedTag = sanitizeSvgChildTag(match[0]);
+    if (!sanitizedTag) {
+      return null;
+    }
+    output += sanitizedTag;
+    lastIndex = match.index + match[0].length;
+  }
+  if (innerHTML.slice(lastIndex).trim()) {
+    return null;
+  }
+  return output;
+}
+
+function renderDecoration(
+  node: Extract<LayoutNode<string>, { kind: "decoration" }>,
+): RenderedContent {
+  const attributes = serializeSafeSvgAttributes(node.attributes, SAFE_SVG_OUTER_ATTRIBUTES);
+  const innerHTML = sanitizeSvgInnerHtml(node.innerHTML);
+  if (attributes === null || innerHTML === null) {
+    return { html: "", text: "" };
+  }
+  return {
+    html: `<svg${attributes ? ` ${attributes}` : ""}>${innerHTML}</svg>`,
+    text: "",
+  };
+}
+
+function renderImageDecoration(
+  node: Extract<LayoutNode<string>, { kind: "image-decoration" }>,
+): RenderedContent {
+  if (typeof node.src !== "string") {
+    return { html: "", text: "" };
+  }
+  const source = node.src.trim();
+  if (!ALLOWED_IMAGE_SOURCE.test(source)) {
+    return { html: "", text: "" };
+  }
+  return {
+    html: `<img ${styleAttribute(node.style)} src="${escapeHtml(source)}" alt="" />`,
+    text: "",
+  };
+}
+
+function renderLayoutNode<Slot extends string>(
+  node: LayoutNode<Slot>,
+  slots: Record<Slot, RenderedContent>,
+): RenderedContent {
+  if (node.kind === "slot") {
+    return slots[node.slot];
+  }
+  if (node.kind === "decoration") {
+    return renderDecoration(node);
+  }
+  if (node.kind === "image-decoration") {
+    return renderImageDecoration(node);
+  }
+
+  const children = node.children.map((child) => renderLayoutNode(child, slots));
+  const text = children
+    .map((child) => child.text)
+    .filter((value) => value.length > 0)
+    .join("\n\n");
+  const hasVisibleContent = node.children.some(
+    (child, index) =>
+      child.kind !== "decoration" &&
+      child.kind !== "image-decoration" &&
+      children[index].html.length > 0,
+  );
+  if (!hasVisibleContent) {
+    return { html: "", text };
+  }
+
+  return {
+    html: `<${node.tag} ${styleAttribute(node.style)}>${children
+      .map((child) => child.html)
+      .join("")}</${node.tag}>`,
+    text,
+  };
+}
+
 function parseMarkdown(markdown: string): Root {
   return markdownParser.parse(normalizeTexDelimiters(markdown)) as Root;
 }
 
 export function renderWechatHtml(
   markdown: string,
-  template: ArticleTemplate,
+  template: TemplateDefinition,
 ): { html: string; text: string } {
   if (!markdown.trim()) {
     return { html: "", text: "" };
   }
 
+  const resolvedTemplate = resolveTemplateDefinition(template);
   const tree = parseMarkdown(markdown);
   const definitions: DefinitionMap = new Map();
   collectDefinitions(tree.children, definitions);
+  const regions = partitionArticle(tree.children);
 
-  let firstH1Seen = false;
-  let summaryPending = false;
-  const blocks: RenderedContent[] = [];
-
-  for (const node of tree.children) {
-    if (node.type === "definition" || node.type === "footnoteDefinition") {
-      continue;
-    }
-
-    if (node.type === "heading") {
-      const heading = node as Heading;
-      if (!firstH1Seen && heading.depth === 1) {
-        firstH1Seen = true;
-        summaryPending = true;
-      } else if (firstH1Seen) {
-        summaryPending = false;
-      }
-    }
-
-    const block = renderBlockNode(node, template, definitions, summaryPending);
-    if (block.html || block.text) {
-      blocks.push(block);
-    }
-
-    if (node.type === "paragraph" && summaryPending) {
-      summaryPending = false;
-    }
-  }
-
-  return {
-    html: `<section ${styleAttribute(template.styles.root)}>${blocks
-      .map((block) => block.html)
-      .join("")}</section>`,
-    text: blocks.map((block) => block.text).join("\n\n"),
+  const title = regions.title
+    ? renderHeading(regions.title, resolvedTemplate, definitions)
+    : { html: "", text: "" };
+  const summary = regions.summary
+    ? renderParagraph(regions.summary, "summary", resolvedTemplate, definitions)
+    : { html: "", text: "" };
+  const intro = renderBlockNodes(regions.intro, resolvedTemplate, definitions);
+  const sectionRenders = regions.sections.map(({ heading, body }) =>
+    renderLayoutNode(resolvedTemplate.layout.section, {
+      heading: renderHeading(heading, resolvedTemplate, definitions),
+      body: renderBlockNodes(body, resolvedTemplate, definitions),
+    }),
+  );
+  const sections: RenderedContent = {
+    html: sectionRenders.map((section) => section.html).join(""),
+    text: sectionRenders.map((section) => section.text).join("\n\n"),
   };
+
+  return renderLayoutNode(resolvedTemplate.layout.article, {
+    title,
+    summary,
+    intro,
+    sections,
+  });
 }
