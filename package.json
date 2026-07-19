@@ -13,7 +13,8 @@
   "dependencies": {
     "@milkdown/kit": "7.21.3",
     "astro": "^7.1.1",
-    "marked": "18.0.6"
+    "marked": "18.0.6",
+    "mathjax-full": "3.2.2"
   },
   "devDependencies": {
     "vite": "catalog:",
@@ -22,11 +23,13 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "11.14.0",
+      "version": "11.15.0",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "26.5.0",
       "onFail": "download"
     }
-  },
-  "engines": {
-    "node": ">=22.12.0"
   }
 }

@@ -6,15 +6,30 @@ export type StyleSlot =
   | "summary"
   | "sectionHeading"
   | "subsectionHeading"
+  | "minorHeading"
   | "paragraph"
+  | "blockquote"
+  | "list"
+  | "listItem"
   | "strong"
   | "emphasis"
-  | "image";
+  | "del"
+  | "link"
+  | "code"
+  | "codeBlock"
+  | "table"
+  | "tableHeader"
+  | "tableCell"
+  | "hr"
+  | "image"
+  | "formula";
 
 export type AllowedCssProperty =
   | "background-color"
   | "border"
   | "border-bottom"
+  | "border-top"
+  | "border-collapse"
   | "border-left"
   | "border-radius"
   | "box-sizing"
@@ -29,10 +44,16 @@ export type AllowedCssProperty =
   | "line-height"
   | "margin"
   | "max-width"
+  | "overflow-x"
   | "padding"
   | "text-align"
+  | "text-decoration"
+  | "text-decoration-thickness"
   | "text-indent"
-  | "width";
+  | "vertical-align"
+  | "white-space"
+  | "width"
+  | "word-break";
 
 export type InlineStyle = Partial<Record<AllowedCssProperty, string>>;
 

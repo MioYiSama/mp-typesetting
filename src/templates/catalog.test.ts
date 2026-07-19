@@ -11,10 +11,23 @@ const styleSlots: StyleSlot[] = [
   "summary",
   "sectionHeading",
   "subsectionHeading",
+  "minorHeading",
   "paragraph",
+  "blockquote",
+  "list",
+  "listItem",
   "strong",
   "emphasis",
+  "del",
+  "link",
+  "code",
+  "codeBlock",
+  "table",
+  "tableHeader",
+  "tableCell",
+  "hr",
   "image",
+  "formula",
 ];
 
 const expectedTemplates: Record<TemplateId, string> = {

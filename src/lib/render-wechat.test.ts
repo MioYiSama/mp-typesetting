@@ -50,17 +50,71 @@ describe("renderWechatHtml", () => {
     expect(result.text).not.toContain(tinyPngDataUrl);
   });
 
-  it("keeps unsupported Markdown source visible but escaped", () => {
+  it("renders headings, links, lists, quotes, code, tables, rules, and remote images", () => {
     const result = renderWechatHtml(
-      "# 标题\n\n```js\nalert(1)\n```\n\n| a | b |\n| - | - |\n| c | d |\n\n<script>alert(1)</script>\n\n![x](https://example.com/x.png)",
+      "# 标题\n\n#### 四级标题\n\n##### 五级标题\n\n###### 六级标题\n\n> 引用\n\n- [x] 已完成\n- 待办\n\n1. 第一项\n2. 第二项\n\n~~删除~~ [链接](https://example.com) `代码`\n\n```js\nalert(1)\n```\n\n| a | b |\n| :- | -: |\n| c | d |\n\n---\n\n![远程图](https://example.com/x.png)",
       redGovernmentTemplate,
     );
 
-    expect(result.html).toContain("```js<br />alert(1)<br />```");
-    expect(result.html).toContain("| a | b |<br />| - | - |<br />| c | d |");
+    expect(result.html).toContain("<h4 ");
+    expect(result.html).toContain("<h5 ");
+    expect(result.html).toContain("<h6 ");
+    expect(result.html).toContain("<blockquote ");
+    expect(result.html).toContain("<ul ");
+    expect(result.html).toContain("<ol ");
+    expect(result.html).toContain("☑");
+    expect(result.html).toContain("<del ");
+    expect(result.html).toContain('<a style="');
+    expect(result.html).toContain('href="https://example.com"');
+    expect(result.html).toContain("<code ");
+    expect(result.html).toContain("<pre ");
+    expect(result.html).toContain("<table ");
+    expect(result.html).toContain("<hr ");
+    expect(result.html).toContain('src="https://example.com/x.png"');
+    expect(result.text).toContain("a\tb");
+    expect(result.text).toContain("c\td");
+  });
+
+  it("renders inline and display LaTeX formulas as self-contained SVG markup", () => {
+    const result = renderWechatHtml(
+      "# 公式\n\n内联公式 $x^2 + y^2 = z^2$ 与 \\(a+b\\)。\n\n$$\n\\frac{a}{b}\n$$",
+      redGovernmentTemplate,
+    );
+
+    expect(countMatches(result.html, /<svg\b/g)).toBe(3);
+    expect(result.html).toContain('data-mml-node="mfrac"');
+    expect(result.html).toContain("<section ");
+    expect(result.html).toContain("<span ");
+    expect(result.html).not.toContain("<math");
+    expect(result.html).not.toContain("<mjx-");
+    expect(result.html).not.toContain("$$");
+    expect(result.text).toContain("x^2 + y^2 = z^2");
+    expect(result.text).toContain("\\frac{a}{b}");
+    expect(result.text).toContain("a+b");
+  });
+
+  it("falls back to escaped text for unsafe TeX SVG markup", () => {
+    const result = renderWechatHtml(
+      "# 安全\n\n\\(\\style{background:url(javascript:alert(1))}{x}\\)",
+      redGovernmentTemplate,
+    );
+
+    expect(result.html).not.toContain("<svg");
+    expect(result.html).not.toContain('style="background:url');
+    expect(result.html).toContain("\\style");
+  });
+
+  it("sanitizes raw HTML while preserving safe formatting tags", () => {
+    const result = renderWechatHtml(
+      '# 标题\n\n<u>下划线</u> <span style="color:red">文本</span>\n\n<script>alert(1)</script>',
+      redGovernmentTemplate,
+    );
+
+    expect(result.html).toContain("<u>下划线</u>");
+    expect(result.html).toContain("<span>文本</span>");
     expect(result.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(result.html).toContain("![x](https://example.com/x.png)");
-    expect(result.html).not.toContain("<img");
+    expect(result.html).not.toContain("<script");
+    expect(result.html).not.toContain('style="color:red"');
   });
 
   it("escapes malicious markup and attributes", () => {
